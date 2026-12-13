@@ -1,0 +1,199 @@
+{
+    "sceneName": "",
+    "maxJumpHeightMeters": 3.822629928588867,
+    "maxFlatHorizontalReachMeters": 5.096839904785156,
+    "isGoalReachableFromStart": true,
+    "totalTransitionsChecked": 7,
+    "impossibleGapsCount": 0,
+    "transitions": [
+        {
+            "fromPlatformId": "Ground",
+            "toPlatformId": "Ground (1)",
+            "jumpTakeoffPoint": {
+                "x": -5.878000259399414,
+                "y": -3.0779900550842287
+            },
+            "targetLandingPoint": {
+                "x": -4.041999816894531,
+                "y": -1.4079899787902833
+            },
+            "horizontalGap": 1.8360004425048829,
+            "verticalDelta": 1.6700000762939454,
+            "maxBallisticHorizontalReach": 4.460801601409912,
+            "maxAllowedHorizontalReach": 5.290096282958984,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.34706372022628786,
+            "diagnosisCode": "VALID_REACHABLE",
+            "suggestedFixMessage": "Zıplayarak Geçiş Uygun (1,84m / Maks: 4,46m, Zorluk: %35).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        },
+        {
+            "fromPlatformId": "Ground (1)",
+            "toPlatformId": "Ground (2)",
+            "jumpTakeoffPoint": {
+                "x": -4.041999816894531,
+                "y": -1.4079899787902833
+            },
+            "targetLandingPoint": {
+                "x": -5.758000373840332,
+                "y": 0.8820099830627441
+            },
+            "horizontalGap": 1.7160005569458008,
+            "verticalDelta": 2.2899999618530275,
+            "maxBallisticHorizontalReach": 4.16206693649292,
+            "maxAllowedHorizontalReach": 4.991361618041992,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.3437940776348114,
+            "diagnosisCode": "VALID_REACHABLE",
+            "suggestedFixMessage": "Zıplayarak Geçiş Uygun (1,72m / Maks: 4,16m, Zorluk: %34).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        },
+        {
+            "fromPlatformId": "Ground (2)",
+            "toPlatformId": "Ground (3)",
+            "jumpTakeoffPoint": {
+                "x": -5.758000373840332,
+                "y": 0.8820099830627441
+            },
+            "targetLandingPoint": {
+                "x": -4.111999988555908,
+                "y": 2.4920101165771486
+            },
+            "horizontalGap": 1.6460003852844239,
+            "verticalDelta": 1.6100001335144044,
+            "maxBallisticHorizontalReach": 4.487270355224609,
+            "maxAllowedHorizontalReach": 5.316565036773682,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.30959847569465639,
+            "diagnosisCode": "VALID_REACHABLE",
+            "suggestedFixMessage": "Zıplayarak Geçiş Uygun (1,65m / Maks: 4,49m, Zorluk: %31).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        },
+        {
+            "fromPlatformId": "Ground (3)",
+            "toPlatformId": "Ground (4)",
+            "jumpTakeoffPoint": {
+                "x": -1.7080001831054688,
+                "y": 2.4920101165771486
+            },
+            "targetLandingPoint": {
+                "x": 1.2380003929138184,
+                "y": 2.4920101165771486
+            },
+            "horizontalGap": 2.946000576019287,
+            "verticalDelta": 0.0,
+            "maxBallisticHorizontalReach": 5.096839904785156,
+            "maxAllowedHorizontalReach": 5.9261345863342289,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.49712008237838747,
+            "diagnosisCode": "VALID_REACHABLE",
+            "suggestedFixMessage": "Zıplayarak Geçiş Uygun (2,95m / Maks: 5,10m, Zorluk: %50).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        },
+        {
+            "fromPlatformId": "Ground (4)",
+            "toPlatformId": "Ground (5)",
+            "jumpTakeoffPoint": {
+                "x": 3.6419997215270998,
+                "y": 2.4920101165771486
+            },
+            "targetLandingPoint": {
+                "x": 5.318000316619873,
+                "y": 0.5720100402832031
+            },
+            "horizontalGap": 1.6760005950927735,
+            "verticalDelta": -1.9200000762939454,
+            "maxBallisticHorizontalReach": 5.671947002410889,
+            "maxAllowedHorizontalReach": 6.501241683959961,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.2577970027923584,
+            "diagnosisCode": "VALID_DROP_DOWN",
+            "suggestedFixMessage": "Düşerek Geçiş Uygun (Zıplamadan Serbest Düşüş: Δx=1,68m, Δy=-1,92m).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        },
+        {
+            "fromPlatformId": "Ground (5)",
+            "toPlatformId": "Ground (6)",
+            "jumpTakeoffPoint": {
+                "x": 5.318000316619873,
+                "y": 0.5720100402832031
+            },
+            "targetLandingPoint": {
+                "x": 3.7319998741149904,
+                "y": -1.1579899787902833
+            },
+            "horizontalGap": 1.5860004425048829,
+            "verticalDelta": -1.7300000190734864,
+            "maxBallisticHorizontalReach": 5.619840145111084,
+            "maxAllowedHorizontalReach": 6.449134826660156,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.24592453241348267,
+            "diagnosisCode": "VALID_DROP_DOWN",
+            "suggestedFixMessage": "Düşerek Geçiş Uygun (Zıplamadan Serbest Düşüş: Δx=1,59m, Δy=-1,73m).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        },
+        {
+            "fromPlatformId": "Ground (6)",
+            "toPlatformId": "Ground (7)",
+            "jumpTakeoffPoint": {
+                "x": 3.7319998741149904,
+                "y": -1.1579899787902833
+            },
+            "targetLandingPoint": {
+                "x": 5.168000221252441,
+                "y": -3.107990026473999
+            },
+            "horizontalGap": 1.4360003471374512,
+            "verticalDelta": -1.9500000476837159,
+            "maxBallisticHorizontalReach": 5.6800947189331059,
+            "maxAllowedHorizontalReach": 6.509389400482178,
+            "maxJumpApexHeight": 3.822629928588867,
+            "isKinematicallyReachable": true,
+            "isPixelTightCoyoteJump": false,
+            "isBlockedByObstacle": false,
+            "difficultyScore": 0.22060446441173554,
+            "diagnosisCode": "VALID_DROP_DOWN",
+            "suggestedFixMessage": "Düşerek Geçiş Uygun (Zıplamadan Serbest Düşüş: Δx=1,44m, Δy=-1,95m).",
+            "suggestedPositionDelta": {
+                "x": 0.0,
+                "y": 0.0
+            }
+        }
+    ]
+}
