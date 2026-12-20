@@ -123,20 +123,17 @@ namespace PlaytesterAI.EditorTools
             abyssHz.zoneType = HazardType.AbyssKillZone;
             abyssHz.hazardId = "Abyss_Bottom";
 
-            GameObject agentObj = new GameObject("Playtester_Character2D");
+            GameObject agentObj = new GameObject("Player");
             agentObj.transform.SetParent(root.transform);
             agentObj.transform.position = new Vector3(-0.6f, 0.95f, 0f);
+            try { agentObj.tag = "Player"; } catch (UnityException) { }
 
             Rigidbody2D rb = agentObj.AddComponent<Rigidbody2D>();
+            rb.gravityScale = 3f;
+            rb.constraints = RigidbodyConstraints2D.FreezeRotation;
             BoxCollider2D charCol = agentObj.AddComponent<BoxCollider2D>();
             charCol.size = new Vector2(0.8f, 1.2f);
             AttachColoredVisual(agentObj, new Vector2(0.8f, 1.2f), new Color(1.0f, 0.75f, 0.1f, 1.0f), sortingOrder: 10);
-
-            PlatformerController2D controller = agentObj.AddComponent<PlatformerController2D>();
-            controller.isAutonomousMode = true;
-            controller.ApplyPhysicsParameters();
-            PlaytesterAgent agent = agentObj.AddComponent<PlaytesterAgent>();
-            agent.CaptureInitialSpawnPosition(agentObj.transform.position);
 
             Camera mainCam = Camera.main;
             if (mainCam != null)
@@ -149,7 +146,9 @@ namespace PlaytesterAI.EditorTools
             }
 
             Physics2D.SyncTransforms();
-            analyzer.AnalyzeCurrentScene();
+            Object.DestroyImmediate(analyzer);
+            Object.DestroyImmediate(telemetry);
+            ScanAndAdaptExistingGame(agentObj, null);
 
             Selection.activeGameObject = root;
             if (SceneView.lastActiveSceneView != null)
@@ -164,8 +163,10 @@ namespace PlaytesterAI.EditorTools
         }
 
         /// <summary>
-        /// Kinematik Analizcinin tespit ettiği imkânsız platformları önerilen delta kadar otomatik kaydırarak
-        /// bölümü tamamen geçilebilir hale getirir.
+        /// Kinematik Analizcinin tespit ettiği imkânsız geçişleri önerilen kaydırma (suggestedPositionDelta) kadar
+        /// düzelterek bölümü geçilebilir hale getirir. Her yinelemede ilk imkânsız geçiş onarılır; hedef platform ve
+        /// sonraki platformlar birlikte kaydırılır (sonraki boşluklar korunur). Hedef yüksekliği hatasında hedef nesnesi
+        /// alçaltılır. Tüm değişiklikler tek bir Undo adımıdır (Ctrl+Z ile geri alınabilir).
         /// </summary>
         [MenuItem("AI Playtester/4. Tespit Edilen Tasarım Hatalarını Otomatik Onar (Auto-Fix)")]
         [MenuItem("Tools/AI Playtester/4. Tespit Edilen Tasarım Hatalarını Otomatik Onar (Auto-Fix)")]
@@ -173,58 +174,88 @@ namespace PlaytesterAI.EditorTools
         {
             KinematicAnalyzer analyzer = KinematicAnalyzer.FindOneInScene<KinematicAnalyzer>();
             if (analyzer == null) return;
+            AutoFix(analyzer, out int fixes);
+            Debug.Log($"[AI Playtester] Auto-Fix: {fixes} düzeltme uygulandı; kalan imkânsız geçiş = {analyzer.impossibleGaps.Count}.");
+        }
 
-            PlatformNode[] allPlatforms = KinematicAnalyzer.FindAllInScene<PlatformNode>();
-            System.Array.Sort(allPlatforms, (a, b) => a.sequenceIndex.CompareTo(b.sequenceIndex));
+        public static void AutoFix(KinematicAnalyzer analyzer, out int fixesApplied, int maxIterations = 12)
+        {
+            fixesApplied = 0;
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("AI Playtester Auto-Fix");
 
-            for (int iter = 0; iter < 3; iter++)
+            for (int iter = 0; iter < maxIterations; iter++)
             {
                 Physics2D.SyncTransforms();
                 analyzer.AnalyzeCurrentScene();
                 if (analyzer.impossibleGaps.Count == 0) break;
 
-                foreach (var gap in analyzer.impossibleGaps)
-                {
-                    int targetIdx = -1;
-                    for (int i = 0; i < allPlatforms.Length; i++)
-                    {
-                        if (allPlatforms[i].platformId == gap.toPlatformId)
-                        {
-                            targetIdx = i;
-                            break;
-                        }
-                    }
+                PlatformTransitionResult gap = analyzer.impossibleGaps[0];
+                Vector3 shift = new Vector3(gap.suggestedPositionDelta.x, gap.suggestedPositionDelta.y, 0f);
+                if (shift.sqrMagnitude < 1e-6f) break;
 
-                    if (targetIdx >= 0)
+                if (gap.diagnosisCode == "UNREACHABLE_GOAL_HEIGHT")
+                {
+                    foreach (var hz in KinematicAnalyzer.FindAllInScene<HazardZone>())
                     {
-                        Vector3 shift = new Vector3(gap.suggestedPositionDelta.x - 0.35f, gap.suggestedPositionDelta.y, 0f);
-                        for (int k = targetIdx; k < allPlatforms.Length; k++)
-                        {
-                            allPlatforms[k].transform.position += shift;
-                            SpriteRenderer sr = allPlatforms[k].GetComponentInChildren<SpriteRenderer>();
-                            if (sr != null && !allPlatforms[k].isStartPlatform)
-                            {
-                                sr.color = new Color(0.2f, 0.65f, 0.35f);
-                            }
-                        }
+                        if (hz == null || hz.zoneType != HazardType.GoalFlag) continue;
+                        Undo.RecordObject(hz.transform, "Auto-Fix Goal");
+                        hz.transform.position += shift;
+                        fixesApplied++;
                         break;
                     }
+                    continue;
                 }
+
+                PlatformNode[] plats = KinematicAnalyzer.FindAllInScene<PlatformNode>();
+                System.Array.Sort(plats, (a, b) => a.sequenceIndex.CompareTo(b.sequenceIndex));
+                int targetIdx = System.Array.FindIndex(plats, p => p.platformId == gap.toPlatformId);
+                if (targetIdx < 0) break;
+
+                // Hedef platformdan itibaren bölümün geri kalanındaki diken/duvar engelleri de platformlarla birlikte kaydır.
+                float splitX = plats[targetIdx].WorldBounds.min.x - 0.01f;
+                float splitDir = Mathf.Sign(plats[targetIdx].WorldBounds.center.x - plats[Mathf.Max(0, targetIdx - 1)].WorldBounds.center.x);
+                if (splitDir < 0f) splitX = plats[targetIdx].WorldBounds.max.x + 0.01f;
+                foreach (var hz in KinematicAnalyzer.FindAllInScene<HazardZone>())
+                {
+                    if (hz == null || (hz.zoneType != HazardType.SpikeTrap && hz.zoneType != HazardType.CeilingObstacle)) continue;
+                    Bounds hb = hz.WorldBounds;
+                    if (hb.size.x > 20f) continue; // ölüm zemini / uçurum bölgesi gibi geniş alanlar sabit kalır
+                    bool parentMoves = false;
+                    for (int k = targetIdx; k < plats.Length; k++) if (hz.transform.IsChildOf(plats[k].transform)) parentMoves = true;
+                    if (parentMoves) continue;
+                    if ((hb.min.x - splitX) * (splitDir >= 0f ? 1f : -1f) < 0f) continue;
+                    Undo.RecordObject(hz.transform, "Auto-Fix Hazard");
+                    hz.transform.position += shift;
+                }
+
+                for (int k = targetIdx; k < plats.Length; k++)
+                {
+                    Transform t = plats[k].transform;
+                    // Sanal (Tilemap'ten türetilmiş) düğümler kaydırılamaz; yalnızca gerçek nesneler.
+                    if (plats[k].gameObject.name.StartsWith("AutoScanned_Plat_")) continue;
+                    Undo.RecordObject(t, "Auto-Fix Platform");
+                    t.position += shift;
+                }
+                // Son platform taşınıyorsa üzerindeki hedef de onunla gitsin.
+                foreach (var hz in KinematicAnalyzer.FindAllInScene<HazardZone>())
+                {
+                    if (hz == null || hz.zoneType != HazardType.GoalFlag || hz.transform.IsChildOf(plats[plats.Length - 1].transform)) continue;
+                    Bounds lb = plats[plats.Length - 1].WorldBounds;
+                    if (targetIdx <= plats.Length - 1 && Mathf.Abs(hz.WorldBounds.center.x - lb.center.x) < lb.extents.x + 2f)
+                    {
+                        Undo.RecordObject(hz.transform, "Auto-Fix Goal");
+                        hz.transform.position += shift;
+                    }
+                }
+                fixesApplied++;
             }
 
             Physics2D.SyncTransforms();
             analyzer.AnalyzeCurrentScene();
-
-            PlaytesterAgent agent = KinematicAnalyzer.FindOneInScene<PlaytesterAgent>();
-            if (agent != null)
-            {
-                agent.CacheOrderedPlatforms();
-                if (Application.isPlaying)
-                    agent.BeginNewEpisode();
-            }
-
+            Undo.CollapseUndoOperations(undoGroup);
             SceneView.RepaintAll();
-            Debug.Log("[AI Playtester] Tasarım hataları Kinematik Analizci önerilerine göre otomatik onarıldı!");
         }
 
         [MenuItem("AI Playtester/2. Kinematik Analizi Çalıştır ve JSON Rapor Üret")]

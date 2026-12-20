@@ -36,6 +36,17 @@ namespace PlaytesterAI.Analytics
         public string nearestPlatformId;
     }
 
+    /// <summary>Bir platform geçişinin ampirik (ajan denemelerinden ölçülen) istatistiği.</summary>
+    [Serializable]
+    public class TransitionEmpiricalStat
+    {
+        public string fromPlatformId;
+        public string toPlatformId;
+        public int attempts;
+        public int successes;
+        public float EmpiricalRate => attempts > 0 ? (float)successes / attempts : 0f;
+    }
+
     /// <summary>
     /// Telemetri Kayıt, RL Öğrenme Eğrisi (Learning Curve) ve 2D Isı Haritası (Heatmap) Motoru.
     /// Hızlandırılmış simülasyon sırasında ajanın hareket, zıplama, takılma ve ölüm koordinatlarını toplar,
@@ -63,6 +74,10 @@ namespace PlaytesterAI.Analytics
         public List<int> episodeOutcomeHistory = new List<int>(); // 1: Başarılı, 0: Ölüm/Timeout
 
         public List<TelemetryEventRecord> eventRecords = new List<TelemetryEventRecord>();
+        public List<TransitionEmpiricalStat> transitionStats = new List<TransitionEmpiricalStat>();
+        [Tooltip("Hareket örnekleri için olay listesi üst sınırı (bellek koruması); ızgara sayımları sınırsızdır.")]
+        public int maxStoredMoveSamples = 20000;
+        private int _storedMoveSamples;
         public List<HotspotClusterInfo> detectedHotspots = new List<HotspotClusterInfo>();
 
         private int _gridWidth;
@@ -97,6 +112,8 @@ namespace PlaytesterAI.Analytics
         {
             InitializeGrid();
             eventRecords.Clear();
+            transitionStats.Clear();
+            _storedMoveSamples = 0;
             detectedHotspots.Clear();
             episodeRewardsHistory.Clear();
             episodeOutcomeHistory.Clear();
@@ -135,7 +152,9 @@ namespace PlaytesterAI.Analytics
         {
             if (_movementCounts == null) InitializeGrid();
 
-            eventRecords.Add(new TelemetryEventRecord
+            bool storeRecord = type != TelemetryEventType.MoveSample || _storedMoveSamples < maxStoredMoveSamples;
+            if (type == TelemetryEventType.MoveSample && storeRecord) _storedMoveSamples++;
+            if (storeRecord) eventRecords.Add(new TelemetryEventRecord
             {
                 episodeIndex = episodeIdx,
                 timestamp = Time.time,
@@ -175,6 +194,53 @@ namespace PlaytesterAI.Analytics
                     totalEpisodesRecorded++;
                     break;
             }
+        }
+
+        /// <summary>Ajanın bir platformdan diğerine geçiş denemesini (başarılı/başarısız) kaydeder.</summary>
+        public void RecordTransition(string fromId, string toId, bool success)
+        {
+            TransitionEmpiricalStat st = null;
+            foreach (var t in transitionStats)
+            {
+                if (t.fromPlatformId == fromId && t.toPlatformId == toId) { st = t; break; }
+            }
+            if (st == null)
+            {
+                st = new TransitionEmpiricalStat { fromPlatformId = fromId, toPlatformId = toId };
+                transitionStats.Add(st);
+            }
+            st.attempts++;
+            if (success) st.successes++;
+        }
+
+        public TransitionEmpiricalStat FindTransition(string fromId, string toId)
+        {
+            foreach (var t in transitionStats)
+                if (t.fromPlatformId == fromId && t.toPlatformId == toId) return t;
+            return null;
+        }
+
+        public int GetMovementCount(int gx, int gy) => _movementCounts != null ? _movementCounts[gx, gy] : 0;
+        public int GetFailureCount(int gx, int gy) => _failureCounts != null ? _failureCounts[gx, gy] : 0;
+
+        /// <summary>Isı haritasını (birleşik katman) büyütülmüş PNG olarak kaydeder.</summary>
+        public void ExportHeatmapPng(string filePath, int scale = 8)
+        {
+            Texture2D src = GenerateHeatmapTexture(2);
+            int w = src.width * scale, h = src.height * scale;
+            Texture2D big = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            Color bg = new Color(0.1f, 0.11f, 0.13f, 1f);
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    Color c = src.GetPixel(x / scale, y / scale);
+                    big.SetPixel(x, y, Color.Lerp(bg, new Color(c.r, c.g, c.b, 1f), c.a));
+                }
+            }
+            big.Apply();
+            File.WriteAllBytes(filePath, big.EncodeToPNG());
+            if (Application.isPlaying) Destroy(big); else DestroyImmediate(big);
         }
 
         public void ComputeNormalizedDensityMatrices()
@@ -294,7 +360,18 @@ namespace PlaytesterAI.Analytics
                 abyssFalls = abyssFallsCount,
                 stuckTimeouts = stuckTimeoutsCount,
                 episodeRewards = episodeRewardsHistory.ToArray(),
-                hotspots = detectedHotspots.ToArray()
+                hotspots = detectedHotspots.ToArray(),
+                simulatedSeconds = simulatedTotalTimeSec,
+                gridMinX = sceneMinBounds.x,
+                gridMinY = sceneMinBounds.y,
+                gridCellSize = gridCellSize,
+                gridWidth = _gridWidth,
+                gridHeight = _gridHeight,
+                movementGrid = FlattenGrid(_movementCounts),
+                failureGrid = FlattenGrid(_failureCounts),
+                transitions = transitionStats.ToArray(),
+                geometry = CollectGeometry(),
+                failureEvents = CollectFailureEvents()
             }, true);
 
             File.WriteAllText(filePath, json);
@@ -312,6 +389,60 @@ namespace PlaytesterAI.Analytics
             public int stuckTimeouts;
             public float[] episodeRewards;
             public HotspotClusterInfo[] hotspots;
+            public float simulatedSeconds;
+            public float gridMinX, gridMinY, gridCellSize;
+            public int gridWidth, gridHeight;
+            public int[] movementGrid;
+            public int[] failureGrid;
+            public TransitionEmpiricalStat[] transitions;
+            public GeometryBox[] geometry;
+            public TelemetryEventRecord[] failureEvents;
+        }
+
+        [Serializable]
+        public struct GeometryBox
+        {
+            public string name;
+            public string kind;
+            public float minX, minY, maxX, maxY;
+        }
+
+        private int[] FlattenGrid(int[,] g)
+        {
+            if (g == null) return Array.Empty<int>();
+            int[] flat = new int[_gridWidth * _gridHeight];
+            for (int y = 0; y < _gridHeight; y++)
+                for (int x = 0; x < _gridWidth; x++)
+                    flat[y * _gridWidth + x] = g[x, y];
+            return flat;
+        }
+
+        private TelemetryEventRecord[] CollectFailureEvents()
+        {
+            List<TelemetryEventRecord> list = new List<TelemetryEventRecord>();
+            foreach (var e in eventRecords)
+                if (e.eventType == TelemetryEventType.DeathSpike || e.eventType == TelemetryEventType.FallAbyss || e.eventType == TelemetryEventType.StuckTimeout)
+                    list.Add(e);
+            return list.ToArray();
+        }
+
+        private GeometryBox[] CollectGeometry()
+        {
+            List<GeometryBox> boxes = new List<GeometryBox>();
+            foreach (var p in PlaytesterSceneQuery.FindAll<PlatformNode>())
+            {
+                if (p == null) continue;
+                Bounds b = p.WorldBounds;
+                boxes.Add(new GeometryBox { name = p.platformId, kind = "platform", minX = b.min.x, minY = b.min.y, maxX = b.max.x, maxY = b.max.y });
+            }
+            foreach (var h in PlaytesterSceneQuery.FindAll<HazardZone>())
+            {
+                if (h == null || h.zoneType == HazardType.AbyssKillZone) continue;
+                Bounds b = h.WorldBounds;
+                string kind = h.zoneType == HazardType.SpikeTrap ? "spike" : (h.zoneType == HazardType.GoalFlag ? "goal" : "wall");
+                boxes.Add(new GeometryBox { name = h.gameObject.name, kind = kind, minX = b.min.x, minY = b.min.y, maxX = b.max.x, maxY = b.max.y });
+            }
+            return boxes.ToArray();
         }
     }
 }

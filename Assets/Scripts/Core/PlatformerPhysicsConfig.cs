@@ -37,6 +37,8 @@ namespace PlaytesterAI.Core
         /// <summary>
         /// Etkin yerçekimi ivmesi: g_eff = g * s_g (Denklem 2.8)
         /// </summary>
+        public PlatformerPhysicsConfig Clone() => (PlatformerPhysicsConfig)MemberwiseClone();
+
         public float EffectiveGravity => Mathf.Max(0.1f, baseGravity * gravityScale);
 
         /// <summary>

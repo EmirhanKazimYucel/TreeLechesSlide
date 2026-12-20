@@ -1,0 +1,83 @@
+# ML-Agents (mlagents 1.1.0 / com.unity.ml-agents 4.2.0) PPO eğitim yapılandırması.
+# İki davranış aynı anda eğitilir:
+#   PlaytesterJumpOnly   : otomatik koşan / duvardan seken oyunlar (1 dal x 3 aksiyon)
+#   PlaytesterPlatformer : A/D + W/Space kontrollü oyunlar (2 dal: 3 x 3 aksiyon)
+# Müfredat: her davranışın kendi ortam parametresi (stage_jumponly / stage_platformer) vardır;
+# ortalama epizot ödülü eşiği aşınca bir sonraki aşamaya geçilir (0 → 3).
+#
+# Çalıştırma:
+#   mlagents-learn config/playtester_ppo.yaml --run-id=playtester_v3 \
+#       --env=C:/PlaytesterML/builds/PlaytesterTraining/PlaytesterTraining.exe --num-envs=4 --no-graphics
+
+default_settings: &ppo_defaults
+  trainer_type: ppo
+  hyperparameters:
+    batch_size: 1024
+    buffer_size: 20480
+    learning_rate: 3.0e-4
+    beta: 5.0e-3
+    epsilon: 0.2
+    lambd: 0.95
+    num_epoch: 3
+    learning_rate_schedule: linear
+    beta_schedule: linear
+    epsilon_schedule: linear
+  network_settings:
+    normalize: true
+    hidden_units: 256
+    num_layers: 2
+  reward_signals:
+    extrinsic:
+      gamma: 0.99
+      strength: 1.0
+    curiosity:
+      gamma: 0.99
+      strength: 0.01
+      learning_rate: 3.0e-4
+      network_settings:
+        hidden_units: 128
+  keep_checkpoints: 5
+  checkpoint_interval: 500000
+  max_steps: 6000000
+  time_horizon: 128
+  summary_freq: 20000
+
+behaviors:
+  PlaytesterJumpOnly:
+    <<: *ppo_defaults
+  PlaytesterPlatformer:
+    <<: *ppo_defaults
+
+environment_parameters:
+  stage_jumponly:
+    curriculum:
+      - name: Stage0_Flat
+        completion_criteria: {measure: reward, behavior: PlaytesterJumpOnly, signal_smoothing: true, min_lesson_length: 300, threshold: 1.0}
+        value: 0.0
+      - name: Stage1_HeightAndSpikes
+        completion_criteria: {measure: reward, behavior: PlaytesterJumpOnly, signal_smoothing: true, min_lesson_length: 300, threshold: 0.85}
+        value: 1.0
+      - name: Stage2_Switchbacks
+        completion_criteria: {measure: reward, behavior: PlaytesterJumpOnly, signal_smoothing: true, min_lesson_length: 300, threshold: 0.7}
+        value: 2.0
+      - name: Stage3_NearLimit
+        value: 3.0
+  stage_platformer:
+    curriculum:
+      - name: Stage0_Flat
+        completion_criteria: {measure: reward, behavior: PlaytesterPlatformer, signal_smoothing: true, min_lesson_length: 300, threshold: 1.0}
+        value: 0.0
+      - name: Stage1_HeightAndSpikes
+        completion_criteria: {measure: reward, behavior: PlaytesterPlatformer, signal_smoothing: true, min_lesson_length: 300, threshold: 0.85}
+        value: 1.0
+      - name: Stage2_Backtracking
+        completion_criteria: {measure: reward, behavior: PlaytesterPlatformer, signal_smoothing: true, min_lesson_length: 300, threshold: 0.7}
+        value: 2.0
+      - name: Stage3_NearLimit
+        value: 3.0
+
+engine_settings:
+  time_scale: 20
+  target_frame_rate: -1
+  quality_level: 0
+  no_graphics: true

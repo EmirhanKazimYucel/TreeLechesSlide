@@ -6,6 +6,8 @@ using PlaytesterAI.Core;
 using PlaytesterAI.Analytics;
 using PlaytesterAI.Environment;
 using PlaytesterAI.AI;
+using Unity.MLAgents.Policies;
+using Unity.InferenceEngine;
 
 namespace PlaytesterAI.EditorTools
 {
@@ -22,6 +24,12 @@ namespace PlaytesterAI.EditorTools
         private int _heatmapMode = 2;
         private Vector2 _scrollPos;
         private Texture2D _activeHeatmapTex;
+
+        private int _episodesToRun = 100;
+        private int _policyMode = 0; // 0: eğitilmiş ONNX modeli, 1: kural tabanlı, 2: rastgele
+        private ModelAsset _jumpOnlyModel;
+        private ModelAsset _platformerModel;
+        private readonly string[] _policyLabels = { "Eğitilmiş PPO Modeli (ONNX)", "Kural Tabanlı Taban Çizgisi", "Rastgele Politika" };
 
         private GameObject _manualPlayerOverride;
         private GameObject _manualGoalOverride;
@@ -54,6 +62,12 @@ namespace PlaytesterAI.EditorTools
 
                 UniversalSceneScanner scanner = KinematicAnalyzer.FindOneInScene<UniversalSceneScanner>();
                 if (scanner != null) scanner.SetExternalSceneReloadTriggersActive(true);
+
+                if (state == PlayModeStateChange.EnteredEditMode)
+                {
+                    PlaytesterEvaluationRunner leftoverRunner = KinematicAnalyzer.FindOneInScene<PlaytesterEvaluationRunner>();
+                    if (leftoverRunner != null) DestroyImmediate(leftoverRunner);
+                }
             }
         }
 
@@ -70,7 +84,14 @@ namespace PlaytesterAI.EditorTools
         private void OnEnable()
         {
             SceneView.duringSceneGui += OnSceneGUI;
+            // Projeyle birlikte gelen eğitilmiş modelleri varsayılan olarak yükle.
+            if (_jumpOnlyModel == null)
+                _jumpOnlyModel = AssetDatabase.LoadAssetAtPath<ModelAsset>(DefaultModelDir + "PlaytesterJumpOnly.onnx");
+            if (_platformerModel == null)
+                _platformerModel = AssetDatabase.LoadAssetAtPath<ModelAsset>(DefaultModelDir + "PlaytesterPlatformer.onnx");
         }
+
+        private const string DefaultModelDir = "Assets/Playtester/Models/";
 
         private void OnDisable()
         {
@@ -201,6 +222,7 @@ namespace PlaytesterAI.EditorTools
             }
             if (GUILayout.Button("İmkânsız Platformları Otomatik Onar (Auto-Fix)", GUILayout.Height(25)))
             {
+                _activeHeatmapTex = null;
                 PlaytesterSceneBuilder.AutoFixDetectedImpossiblePlatforms();
             }
             EditorGUILayout.EndHorizontal();
@@ -239,43 +261,30 @@ namespace PlaytesterAI.EditorTools
             }
 
             // =========================================================================================
-            // BÖLÜM 3: HIZLANDIRILMIŞ RL SİMÜLASYON KONTROLÜ
+            // BÖLÜM 3: ML-AGENTS AJANI İLE HIZLANDIRILMIŞ OTONOM TEST
             // =========================================================================================
             GUILayout.Space(8);
-            EditorGUILayout.LabelField("3. Hızlandırılmış RL (Q-Learning) Simülasyon Kontrolü", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("3. ML-Agents (PPO) Ajanı ile Hızlandırılmış Otonom Test", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(
+                "Model eğitimi Unity dışında 'mlagents-learn' ile yapılır (config/playtester_ppo.yaml). Burada eğitilmiş .onnx " +
+                "modeli seçilerek mevcut bölüm yüzlerce kez hızlandırılmış olarak oynatılır.", MessageType.None);
+            _policyMode = EditorGUILayout.Popup("Politika", _policyMode, _policyLabels);
+            if (_policyMode == 0)
+            {
+                _jumpOnlyModel = (ModelAsset)EditorGUILayout.ObjectField("Sadece-Zıplama Modeli", _jumpOnlyModel, typeof(ModelAsset), false);
+                _platformerModel = (ModelAsset)EditorGUILayout.ObjectField("Standart (A/D+W) Modeli", _platformerModel, typeof(ModelAsset), false);
+            }
+            _episodesToRun = EditorGUILayout.IntSlider("Epizot Sayısı", _episodesToRun, 10, 1000);
             _simulationTimeScale = EditorGUILayout.Slider("Simülasyon Hızı (TimeScale)", _simulationTimeScale, 1.0f, 50.0f);
 
             bool isAIActiveNow = Application.isPlaying && activeController != null && activeController.isAutonomousMode;
-            if (isAIActiveNow)
-            {
-                Time.timeScale = _simulationTimeScale;
-            }
-
-            EditorGUILayout.BeginHorizontal();
             GUI.backgroundColor = isAIActiveNow ? new Color(0.95f, 0.35f, 0.35f) : new Color(0.25f, 0.7f, 1.0f);
-            string mainBtnText = !Application.isPlaying
-                ? "Hızlandırılmış Otonom RL Testini Başlat"
-                : (isAIActiveNow ? "Simülasyonu Durdur" : "Otonom AI Botunu Devreye Sok");
-
+            string mainBtnText = !Application.isPlaying ? "Hızlandırılmış Otonom Testi Başlat" : (isAIActiveNow ? "Testi Durdur" : "(Play modunda: önce Play'den çıkın)");
             if (GUILayout.Button(mainBtnText, GUILayout.Height(30)))
             {
                 if (!Application.isPlaying)
                 {
-                    // Sahnede yapılan son değişiklikleri (Player'ın yeni yeri, yeni/taşınan platformlar, değişen fizik değerleri)
-                    // otomatik olarak yeniden tara ve eski RL/Telemetri hafızasını sıfırlayarak sıfırdan öğrenmeyi başlat!
-                    PlaytesterSceneBuilder.ScanAndAdaptExistingGame(_manualPlayerOverride, _manualGoalOverride);
-                    TelemetryLogger tl = KinematicAnalyzer.FindOneInScene<TelemetryLogger>();
-                    if (tl != null) tl.ClearAllTelemetry();
-                    PlaytesterAgent ag = KinematicAnalyzer.FindOneInScene<PlaytesterAgent>();
-                    if (ag != null)
-                    {
-                        ag.CaptureInitialSpawnPosition(ag.transform.position);
-                        ag.ResetRLMemory();
-                    }
-                    _activeHeatmapTex = null;
-
-                    SessionState.SetBool(PlaytesterAgent.AutoRunSessionKey, true);
-                    EditorApplication.isPlaying = true;
+                    StartAutonomousRun();
                 }
                 else if (isAIActiveNow)
                 {
@@ -283,74 +292,56 @@ namespace PlaytesterAI.EditorTools
                     Time.timeScale = 1.0f;
                     EditorApplication.isPlaying = false;
                 }
-                else
-                {
-                    // Play modunda manuel oynarken AI'ya geçiş: O anki konumdan sıfırdan öğren!
-                    SessionState.SetBool(PlaytesterAgent.AutoRunSessionKey, true);
-                    TelemetryLogger tl = KinematicAnalyzer.FindOneInScene<TelemetryLogger>();
-                    if (tl != null) tl.ClearAllTelemetry();
-                    PlaytesterAgent ag = KinematicAnalyzer.FindOneInScene<PlaytesterAgent>();
-                    if (ag != null)
-                    {
-                        ag.CaptureInitialSpawnPosition(ag.transform.position);
-                        ag.ResetRLMemory();
-                        ag.SetAutonomousSimulationMode(true);
-                    }
-                    _activeHeatmapTex = null;
-                    Time.timeScale = _simulationTimeScale;
-                }
             }
             GUI.backgroundColor = Color.white;
 
-            if (GUILayout.Button("Telemetri & RL Sıfırla", GUILayout.Width(140), GUILayout.Height(30)))
-            {
-                TelemetryLogger tl = KinematicAnalyzer.FindOneInScene<TelemetryLogger>();
-                if (tl != null) tl.ClearAllTelemetry();
-                PlaytesterAgent ag = KinematicAnalyzer.FindOneInScene<PlaytesterAgent>();
-                if (ag != null) ag.ResetRLMemory();
-                _activeHeatmapTex = null;
-                SceneView.RepaintAll();
-            }
-            EditorGUILayout.EndHorizontal();
-
             // =========================================================================================
-            // BÖLÜM 4: SCENE VIEW 2D ISI HARİTASI (HEATMAP) VE RL ÖĞRENME GRAFİĞİ
+            // BÖLÜM 4: ISI HARİTASI, BAŞARI EĞRİSİ VE HİBRİT RAPOR
             // =========================================================================================
             GUILayout.Space(8);
-            EditorGUILayout.LabelField("4. Sahne-İçi 2D Isı Haritası ve RL Öğrenme Eğrisi Grafiği", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("4. 2D Isı Haritası, Epizot Grafiği ve Hibrit (Analitik + Ampirik) Rapor", EditorStyles.boldLabel);
             _showSceneHeatmapOverlay = EditorGUILayout.Toggle("SceneView 2D Heatmap Göster", _showSceneHeatmapOverlay);
             _heatmapMode = EditorGUILayout.Popup("Isı Haritası Katmanı", _heatmapMode, _heatmapModeLabels);
 
             TelemetryLogger logger = KinematicAnalyzer.FindOneInScene<TelemetryLogger>();
-            PlaytesterAgent agent = KinematicAnalyzer.FindOneInScene<PlaytesterAgent>();
-
             if (logger != null)
             {
                 EditorGUILayout.BeginVertical("box");
+                float speed = logger.simulatedTotalTimeSec > 0f && Application.isPlaying ? logger.simulatedTotalTimeSec / Mathf.Max(0.01f, Time.realtimeSinceStartup) : 0f;
                 EditorGUILayout.LabelField(
-                    $"Epizot: {logger.totalEpisodesRecorded} | Başarı Oranı: %{(logger.CompletionRate * 100f):F1} ({logger.successfulEpisodes} Zafer) | " +
-                    $"Diken Ölümü: {logger.spikeDeathsCount} | Boşluk (Abyss): {logger.abyssFallsCount}",
+                    $"Epizot: {logger.totalEpisodesRecorded} | Başarı: %{(logger.CompletionRate * 100f):F1} ({logger.successfulEpisodes}) | " +
+                    $"Diken: {logger.spikeDeathsCount} | Boşluk: {logger.abyssFallsCount} | Takılma: {logger.stuckTimeoutsCount}",
                     EditorStyles.miniBoldLabel);
-
-                if (agent != null)
-                {
-                    EditorGUILayout.LabelField(
-                        $"RL Q-Tablosu Durum Sayısı: {agent.learnedQStatesCount} | Keşif Oranı (ε): {agent.currentEpsilon:F3} | Son Epizot Ödülü: {agent.lastEpisodeReward:F2}",
-                        EditorStyles.miniLabel);
-                }
+                EditorGUILayout.LabelField($"Simüle edilen süre: {logger.simulatedTotalTimeSec:F1} sn", EditorStyles.miniLabel);
 
                 if (logger.episodeRewardsHistory != null && logger.episodeRewardsHistory.Count > 0)
-                {
                     DrawRLEpisodeRewardGraph(logger);
+
+                if (logger.transitionStats.Count > 0)
+                {
+                    EditorGUILayout.LabelField("Platform geçişlerinin ampirik başarı oranları:", EditorStyles.miniBoldLabel);
+                    foreach (var t in logger.transitionStats)
+                        EditorGUILayout.LabelField($"  {t.fromPlatformId} → {t.toPlatformId}: {t.successes}/{t.attempts} (%{t.EmpiricalRate * 100f:F0})", EditorStyles.miniLabel);
                 }
 
-                if (GUILayout.Button("Isı Haritası Dokusunu Güncelle ve Telemetri JSON Kaydet", GUILayout.Height(24)))
+                EditorGUI.BeginDisabledGroup(logger.totalEpisodesRecorded == 0);
+                EditorGUILayout.BeginHorizontal();
+                if (GUILayout.Button("Isı Haritası + Telemetri JSON/PNG Kaydet", GUILayout.Height(24)))
                 {
                     _activeHeatmapTex = logger.GenerateHeatmapTexture(_heatmapMode);
-                    string outPath = Path.Combine(Application.dataPath, "../playtest_telemetry_report.json");
-                    logger.ExportTelemetryReportJson(outPath);
+                    string dir = Path.Combine(Application.dataPath, "../PlaytesterResults");
+                    Directory.CreateDirectory(dir);
+                    logger.ExportTelemetryReportJson(Path.Combine(dir, "playtest_telemetry_report.json"));
+                    logger.ExportHeatmapPng(Path.Combine(dir, "playtest_heatmap.png"));
                     SceneView.RepaintAll();
                 }
+                if (GUILayout.Button("Hibrit Rapor Üret", GUILayout.Height(24)))
+                {
+                    KinematicAnalyzer ka = KinematicAnalyzer.FindOneInScene<KinematicAnalyzer>();
+                    if (ka != null) PlaytesterBatch.ExportHybridReport(ka, logger, Path.Combine(Application.dataPath, "../PlaytesterResults/hybrid_report.json"));
+                }
+                EditorGUILayout.EndHorizontal();
+                EditorGUI.EndDisabledGroup();
                 EditorGUILayout.EndVertical();
             }
 
@@ -440,27 +431,35 @@ namespace PlaytesterAI.EditorTools
             }
         }
 
-        private void EnsureTelemetryAndAgentAttached()
+        private void StartAutonomousRun()
         {
-            PlatformerController2D controller = KinematicAnalyzer.FindOneInScene<PlatformerController2D>();
-            if (controller == null)
-            {
-                PlaytesterSceneBuilder.ScanAndAdaptExistingGame(_manualPlayerOverride, _manualGoalOverride);
-                controller = KinematicAnalyzer.FindOneInScene<PlatformerController2D>();
-            }
+            UniversalSceneScanner scanned = PlaytesterSceneBuilder.ScanAndAdaptExistingGame(_manualPlayerOverride, _manualGoalOverride);
+            if (scanned == null || scanned.discoveredPlayer == null) return;
 
-            if (controller != null && controller.GetComponent<PlaytesterAgent>() == null)
+            PlaytesterAgent agent = scanned.discoveredPlayer.GetComponent<PlaytesterAgent>();
+            UniversalPlayerAdapter adapter = scanned.discoveredPlayer.GetComponent<UniversalPlayerAdapter>();
+            PlayerControlMechanic mech = adapter != null ? adapter.detectedMechanic : PlayerControlMechanic.StandardHorizontalAndJump;
+            ModelAsset model = mech == PlayerControlMechanic.AutoRunnerOrWallBounce_JumpOnly ? _jumpOnlyModel : _platformerModel;
+            if (_policyMode == 0 && model == null)
             {
-                controller.gameObject.AddComponent<PlaytesterAgent>();
+                EditorUtility.DisplayDialog("AI Playtester", "Bu mekanik için bir ONNX modeli seçin (veya kural tabanlı politikayı kullanın).", "Tamam");
+                return;
             }
+            PlaytesterBatch.ConfigureAgentPolicy(agent, _policyMode == 0 ? model : null, _policyMode == 2);
 
-            TelemetryLogger logger = KinematicAnalyzer.FindOneInScene<TelemetryLogger>();
-            if (logger == null)
-            {
-                GameObject manager = GameObject.Find("PlaytesterAI_Manager");
-                if (manager == null) manager = new GameObject("PlaytesterAI_Manager");
-                manager.AddComponent<TelemetryLogger>();
-            }
+            TelemetryLogger tl = scanned.GetComponent<TelemetryLogger>();
+            if (tl != null) tl.ClearAllTelemetry();
+            PlaytesterEvaluationRunner runner = scanned.GetComponent<PlaytesterEvaluationRunner>();
+            if (runner == null) runner = scanned.gameObject.AddComponent<PlaytesterEvaluationRunner>();
+            runner.targetEpisodes = _episodesToRun;
+            runner.timeScale = _simulationTimeScale;
+            runner.label = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + "_" + (_policyMode == 0 ? "ppo" : _policyMode == 1 ? "heuristic" : "random");
+            runner.policyName = _policyLabels[_policyMode];
+            runner.exitEditorWhenDone = false;
+            _activeHeatmapTex = null;
+
+            SessionState.SetBool(PlaytesterAgent.AutoRunSessionKey, true);
+            EditorApplication.isPlaying = true;
         }
 
         private void OnSceneGUI(SceneView sceneView)
