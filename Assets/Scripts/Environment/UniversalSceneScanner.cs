@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using UnityEngine;
+using Unity.MLAgents;
+using Unity.MLAgents.Policies;
 using PlaytesterAI.Core;
 using PlaytesterAI.Analytics;
 using PlaytesterAI.AI;
@@ -39,15 +41,55 @@ namespace PlaytesterAI.Environment
 
         private readonly List<GameObject> _generatedVirtualNodes = new List<GameObject>();
 
-        private static readonly string[] PlayerNames = { "player", "hero", "character", "karakter", "oyuncu", "runner", "bot" };
-        private static readonly string[] GoalNames = { "finish", "goal", "flag", "end", "win", "bitis", "bayrak", "exit", "door", "portal", "hedef", "trophy", "chest", "kapi", "cikis", "star", "yildiz" };
-        private static readonly string[] HazardNames = { "spike", "trap", "thorn", "saw", "blade", "lava", "fire", "acid", "enemy", "monster", "hazard", "damage", "obstacle", "diken", "tuzak", "engel", "tester", "kill", "dead", "death", "abyss", "pit", "dusman", "ates", "lav" };
-        private static readonly string[] WallNames = { "wall", "duvar", "ceiling", "tavan", "pillar", "column", "border", "engelduvar" };
+        // Anahtar kelimeler artık alt-dizgi olarak değil, nesne adının KELİME PARÇALARI (token) ile eşleştirilir:
+        // "SpikeTrap_02" → {spike, trap, 02}; "Start" artık "star" ile, "Bottom" artık "bot" ile eşleşmez.
+        private static readonly string[] PlayerNames = { "player", "hero", "character", "karakter", "oyuncu", "runner", "bot", "avatar" };
+        private static readonly string[] GoalNames = { "finish", "goal", "flag", "end", "win", "bitis", "bayrak", "exit", "portal", "hedef", "trophy", "cikis", "levelend" };
+        private static readonly string[] HazardNames = { "spike", "trap", "thorn", "saw", "blade", "lava", "fire", "acid", "enemy", "monster", "hazard", "damage", "obstacle", "diken", "tuzak", "engel", "kill", "dead", "death", "abyss", "pit", "dusman", "ates", "lav" };
+        private static readonly string[] WallNames = { "wall", "duvar", "ceiling", "tavan", "pillar", "column", "border" };
+        private static readonly string[] PlatformNames = { "ground", "platform", "plat", "floor", "zemin", "tile", "block", "terrain" };
 
         private static readonly string[] WinUINames = { "win", "victory", "complete", "success", "kazan", "tebrik", "bitis", "nextlevel", "levelcleared" };
         private static readonly string[] LoseUINames = { "gameover", "lose", "dead", "death", "fail", "retry", "kaybet", "oyunbitti", "oldun", "tryagain" };
 
-        [ContextMenu("Mevcut Oyunu Otomatik Tara ve Yapılandır")]
+        /// <summary>
+        /// Bir adı küçük harfli kelime parçalarına ayırır: CamelCase, '_', '-', boşluk, rakam ve parantez sınırları.
+        /// Ardışık parçaların birleşimi de eklenir ("Game Over" → gameover, "Kill Zone" → killzone).
+        /// </summary>
+        public static List<string> Tokenize(string name)
+        {
+            List<string> tokens = new List<string>();
+            if (string.IsNullOrEmpty(name)) return tokens;
+            System.Text.StringBuilder cur = new System.Text.StringBuilder();
+            char prev = '\0';
+            foreach (char ch in name)
+            {
+                bool boundary = !char.IsLetter(ch) || (char.IsUpper(ch) && char.IsLetter(prev) && char.IsLower(prev));
+                if (boundary && cur.Length > 0) { tokens.Add(cur.ToString().ToLowerInvariant()); cur.Clear(); }
+                if (char.IsLetter(ch)) cur.Append(ch);
+                prev = ch;
+            }
+            if (cur.Length > 0) tokens.Add(cur.ToString().ToLowerInvariant());
+            int baseCount = tokens.Count;
+            for (int i = 0; i + 1 < baseCount; i++) tokens.Add(tokens[i] + tokens[i + 1]);
+            return tokens;
+        }
+
+        /// <summary>Kelime parçalarından biri anahtar kelimeye (veya çoğul hâline) eşitse true.</summary>
+        public static bool TokensMatch(List<string> tokens, string[] keywords)
+        {
+            foreach (string t in tokens)
+            {
+                foreach (string kw in keywords)
+                {
+                    if (t == kw || t == kw + "s" || t == kw + "es" || t == kw + "ler" || t == kw + "lar") return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool NameMatches(string name, string[] keywords) => TokensMatch(Tokenize(name), keywords);
+
         public void ScanAndAdaptExistingGameScene(GameObject manualPlayerOverride = null, GameObject manualGoalOverride = null)
         {
             ClearPreviouslyGeneratedVirtualNodes();
@@ -80,6 +122,11 @@ namespace PlaytesterAI.Environment
             KinematicAnalyzer analyzer = GetComponent<KinematicAnalyzer>();
             if (analyzer == null) analyzer = gameObject.AddComponent<KinematicAnalyzer>();
             analyzer.physicsConfig = adaptedPhysics;
+            if (discoveredPlayer != null)
+            {
+                UniversalPlayerAdapter upa = discoveredPlayer.GetComponent<UniversalPlayerAdapter>();
+                analyzer.noAirControl = upa != null && upa.detectedMechanic == PlayerControlMechanic.AutoRunnerOrWallBounce_JumpOnly;
+            }
             analyzer.AnalyzeCurrentScene();
 
             TelemetryLogger telemetry = GetComponent<TelemetryLogger>();
@@ -88,10 +135,20 @@ namespace PlaytesterAI.Environment
             telemetry.sceneMaxBounds = levelBoundsMax + new Vector2(3f, 4f);
             telemetry.InitializeGrid();
 
+            // Seviye bağlamı: sahnenin tamamı; doğma noktası Player'ın mevcut konumu.
+            PlaytesterLevelContext ctx = GetComponent<PlaytesterLevelContext>();
+            if (ctx == null) ctx = gameObject.AddComponent<PlaytesterLevelContext>();
+            ctx.restrictToChildren = false;
+            ctx.spawnPosition = discoveredPlayer.transform.position;
+            ctx.hasSpawnPosition = true;
+            ctx.cameraBoundsKillPlayer = DetectCameraDeathRule(discoveredPlayer);
+            ctx.Refresh();
+            analyzer.context = ctx;
+
             PlaytesterAgent agent = discoveredPlayer.GetComponent<PlaytesterAgent>();
             if (agent != null)
             {
-                agent.CacheOrderedPlatforms();
+                agent.levelContext = ctx;
             }
 
             UniversalPlayerAdapter adapter = discoveredPlayer.GetComponent<UniversalPlayerAdapter>();
@@ -105,11 +162,43 @@ namespace PlaytesterAI.Environment
         }
 
         /// <summary>
+        /// Oyunun "kameradan çıkınca ölüm" kuralı var mı? Player script'lerinde adı kamera içeren ve true olan bir
+        /// bool alan aranır (ör. TreeLechesSlide PlayerCollision.restartOnFallOutOfCamera).
+        /// </summary>
+        private static bool DetectCameraDeathRule(GameObject player)
+        {
+            foreach (MonoBehaviour mb in player.GetComponents<MonoBehaviour>())
+            {
+                if (mb == null) continue;
+                Type t = mb.GetType();
+                string ns = t.Namespace ?? "";
+                if (ns.StartsWith("PlaytesterAI") || ns.StartsWith("Unity")) continue;
+                foreach (var fi in t.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                {
+                    if (fi.FieldType != typeof(bool)) continue;
+                    List<string> tok = Tokenize(fi.Name);
+                    if ((tok.Contains("camera") || tok.Contains("kamera")) && (bool)fi.GetValue(mb)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Otonom RL testi sırasında oyunun kendi Obstacle/FinishGoal scriptlerinin SceneManager.LoadScene()
         /// çağırarak sahneyi ve telemetri hafızasını sıfırlamasını engeller.
         /// </summary>
         public void SetExternalSceneReloadTriggersActive(bool active)
         {
+            // Not: Unity, devre dışı (enabled=false) MonoBehaviour'lara da OnTriggerEnter2D/OnCollisionEnter2D mesajı
+            // gönderir. Bu yüzden Play modunda kapatma isteği, bileşenin yok edilmesiyle uygulanır; Play modundan
+            // çıkıldığında sahne orijinal hâline döndüğü için oyun dosyalarında kalıcı bir değişiklik olmaz.
+            if (!active && Application.isPlaying)
+            {
+                foreach (var mb in discoveredSceneReloadTriggers)
+                    if (mb != null) Destroy(mb);
+                discoveredSceneReloadTriggers.Clear();
+                return;
+            }
             foreach (var mb in discoveredSceneReloadTriggers)
             {
                 if (mb != null)
@@ -146,7 +235,7 @@ namespace PlaytesterAI.Environment
 
                 Type mbType = mb.GetType();
                 string ns = mbType.Namespace ?? "";
-                if (ns.StartsWith("PlaytesterAI") || ns.StartsWith("UnityEngine") || ns.Contains("Player")) continue;
+                if (ns.StartsWith("PlaytesterAI") || ns.StartsWith("Unity") || ns.Contains("Player")) continue;
 
                 UnityEditor.MonoScript ms = UnityEditor.MonoScript.FromMonoBehaviour(mb);
                 if (ms == null || string.IsNullOrEmpty(ms.text)) continue;
@@ -175,6 +264,11 @@ namespace PlaytesterAI.Environment
                     if (!discoveredSceneReloadTriggers.Contains(mb))
                         discoveredSceneReloadTriggers.Add(mb);
                 }
+
+                // Çarpışmada doğrudan sahne yükleyen diğer scriptler de (kazanma/kaybetme ayrımı yapılamasa bile)
+                // otonom test sırasında devre dışı bırakılmalıdır.
+                if (hasTriggerOrCollision && fullCodeLower.Contains("loadscene") && !discoveredSceneReloadTriggers.Contains(mb))
+                    discoveredSceneReloadTriggers.Add(mb);
 
                 string[] lines = ms.text.Split('\n');
                 for (int i = 0; i < lines.Length; i++)
@@ -220,23 +314,11 @@ namespace PlaytesterAI.Environment
                     if (t == null || t == canvas.transform) continue;
                     if (t.gameObject.activeSelf) continue;
 
-                    string lowName = t.gameObject.name.ToLowerInvariant();
-                    foreach (string wKw in WinUINames)
-                    {
-                        if (lowName.Contains(wKw) && !discoveredWinUIPanels.Contains(t.gameObject))
-                        {
-                            discoveredWinUIPanels.Add(t.gameObject);
-                            break;
-                        }
-                    }
-                    foreach (string lKw in LoseUINames)
-                    {
-                        if (lowName.Contains(lKw) && !discoveredGameOverUIPanels.Contains(t.gameObject))
-                        {
-                            discoveredGameOverUIPanels.Add(t.gameObject);
-                            break;
-                        }
-                    }
+                    List<string> uiTokens = Tokenize(t.gameObject.name);
+                    if (TokensMatch(uiTokens, WinUINames) && !discoveredWinUIPanels.Contains(t.gameObject))
+                        discoveredWinUIPanels.Add(t.gameObject);
+                    else if (TokensMatch(uiTokens, LoseUINames) && !discoveredGameOverUIPanels.Contains(t.gameObject))
+                        discoveredGameOverUIPanels.Add(t.gameObject);
                 }
             }
 
@@ -287,12 +369,8 @@ namespace PlaytesterAI.Environment
             foreach (Rigidbody2D rb in allBodies)
             {
                 if (rb == null || !rb.gameObject.activeInHierarchy) continue;
-                string lower = rb.gameObject.name.ToLowerInvariant();
-                foreach (string kw in PlayerNames)
-                {
-                    if (lower.Contains(kw))
-                        return rb.gameObject;
-                }
+                if (NameMatches(rb.gameObject.name, PlayerNames))
+                    return rb.gameObject;
             }
 
             foreach (Rigidbody2D rb in allBodies)
@@ -323,11 +401,24 @@ namespace PlaytesterAI.Environment
             adapter.SetExternalPlayerScriptsActive(true);
             SetExternalSceneReloadTriggersActive(true);
 
+            // Önceki hatalı kurulumlardan kalmış düz (alt sınıfı olmayan) Agent bileşenlerini temizle.
+            foreach (Agent stray in playerObj.GetComponents<Agent>())
+            {
+                if (stray != null && stray.GetType() == typeof(Agent))
+                {
+                    if (Application.isPlaying) Destroy(stray); else DestroyImmediate(stray);
+                }
+            }
             PlaytesterAgent agent = playerObj.GetComponent<PlaytesterAgent>();
             if (agent == null)
                 agent = playerObj.AddComponent<PlaytesterAgent>();
-
-            agent.CaptureInitialSpawnPosition(playerObj.transform.position);
+            BehaviorParameters bp = playerObj.GetComponent<BehaviorParameters>();
+            if (bp == null) bp = playerObj.AddComponent<BehaviorParameters>();
+            PlaytesterAgent.ConfigureBehaviorParameters(bp, adapter.detectedMechanic);
+            DecisionRequester dr = playerObj.GetComponent<DecisionRequester>();
+            if (dr == null) dr = playerObj.AddComponent<DecisionRequester>();
+            dr.DecisionPeriod = PlaytesterAgent.DefaultDecisionPeriod;
+            dr.TakeActionsBetweenDecisions = true;
 
             return controller.physicsConfig;
         }
@@ -709,40 +800,34 @@ namespace PlaytesterAI.Environment
                     return true;
             }
 
-            string nameLower = obj.name.ToLowerInvariant();
-            foreach (string kw in GoalNames)
-            {
-                if (nameLower.Contains(kw))
-                    return true;
-            }
-
             MonoBehaviour[] scripts = obj.GetComponents<MonoBehaviour>();
             foreach (var mb in scripts)
             {
                 if (mb == null) continue;
                 string tName = mb.GetType().Name;
-                if (discoveredWinScriptTypes.Contains(tName))
-                    return true;
-
-                string tLower = tName.ToLowerInvariant();
-                foreach (string kw in GoalNames)
-                {
-                    if (tLower.Contains(kw))
-                        return true;
-                }
+                if (discoveredWinScriptTypes.Contains(tName)) return true;
+                if (!(mb.GetType().Namespace ?? "").StartsWith("PlaytesterAI") && NameMatches(tName, GoalNames)) return true;
             }
-            return false;
+
+            // İsim eşleşmesi: yalnızca tetikleyici (trigger) veya platform adı taşımayan nesneler için.
+            Collider2D col = obj.GetComponent<Collider2D>();
+            List<string> tokens = Tokenize(obj.name);
+            bool looksLikePlatform = TokensMatch(tokens, PlatformNames) && col != null && !col.isTrigger;
+            return !looksLikePlatform && TokensMatch(tokens, GoalNames);
         }
 
         private bool IsHazardOrSpikeObject(GameObject obj, out HazardType hazardType)
         {
             hazardType = HazardType.SpikeTrap;
-            string nameLower = obj.name.ToLowerInvariant();
             string tagRaw = obj.tag ?? "";
-            string tagLower = tagRaw.ToLowerInvariant();
-            string layerLower = (LayerMask.LayerToName(obj.layer) ?? "").ToLowerInvariant();
+            List<string> nameTokens = Tokenize(obj.name);
+            List<string> tagTokens = Tokenize(tagRaw);
+            List<string> layerTokens = Tokenize(LayerMask.LayerToName(obj.layer) ?? "");
+            Collider2D col = obj.GetComponent<Collider2D>();
+            bool looksLikePlatform = TokensMatch(nameTokens, PlatformNames) && col != null && !col.isTrigger;
 
-            if (nameLower.Contains("abyss") || nameLower.Contains("killzone") || nameLower.Contains("deadzone") || nameLower.Contains("bottom"))
+            if (nameTokens.Contains("abyss") || nameTokens.Contains("killzone") || nameTokens.Contains("deadzone") ||
+                nameTokens.Contains("deathzone") || nameTokens.Contains("killfloor"))
             {
                 hazardType = HazardType.AbyssKillZone;
                 return true;
@@ -754,33 +839,20 @@ namespace PlaytesterAI.Environment
                     return true;
             }
 
-            foreach (string kw in HazardNames)
-            {
-                if (nameLower.Contains(kw) || tagLower.Contains(kw) || layerLower.Contains(kw))
-                {
-                    return true;
-                }
-            }
-
             MonoBehaviour[] scripts = obj.GetComponents<MonoBehaviour>();
             foreach (var mb in scripts)
             {
                 if (mb == null) continue;
-                string tName = mb.GetType().Name;
-                if (discoveredHazardScriptTypes.Contains(tName))
-                    return true;
-
-                string tLower = tName.ToLowerInvariant();
-                if (tLower.Contains("playtester") || tLower.Contains("platform")) continue;
-
-                foreach (string kw in HazardNames)
-                {
-                    if (tLower.Contains(kw))
-                        return true;
-                }
+                Type mt = mb.GetType();
+                if ((mt.Namespace ?? "").StartsWith("PlaytesterAI")) continue;
+                if (discoveredHazardScriptTypes.Contains(mt.Name)) return true;
+                if (NameMatches(mt.Name, HazardNames) && !NameMatches(mt.Name, PlatformNames)) return true;
             }
 
-            return false;
+            if (TokensMatch(tagTokens, HazardNames) || TokensMatch(layerTokens, HazardNames)) return true;
+
+            // İsim tabanlı tahmin, katı platform görünümlü nesnelerde yapılmaz ("Platform_Spike_03" bir platformdur).
+            return !looksLikePlatform && TokensMatch(nameTokens, HazardNames);
         }
 
         private static bool IsWallOrCeilingObject(GameObject obj, Bounds b)
@@ -789,12 +861,8 @@ namespace PlaytesterAI.Environment
             if (tagRaw.Equals("Wall", StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            string nameLower = obj.name.ToLowerInvariant();
-            foreach (string kw in WallNames)
-            {
-                if (nameLower.Contains(kw))
-                    return true;
-            }
+            if (NameMatches(obj.name, WallNames))
+                return true;
 
             MonoBehaviour[] scripts = obj.GetComponents<MonoBehaviour>();
             foreach (var mb in scripts)

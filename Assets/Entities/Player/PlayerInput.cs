@@ -12,7 +12,6 @@ namespace TresLecheRunner.Player
         {
             if (Input.GetKeyDown(KeyCode.Space))
             {
-                Debug.Log("Space key pressed!");
                 OnJumpAction?.Invoke();
             }
 

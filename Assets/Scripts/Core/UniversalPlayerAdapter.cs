@@ -55,6 +55,10 @@ namespace PlaytesterAI.Core
         public float extractedCoyoteTime = 0.15f;
         public float extractedJumpCutMultiplier = 0.5f;
 
+        private float _rawJumpValue;
+        private string _rawJumpFieldLower = "";
+        private string _rawJumpFieldPath = "";
+
         private static readonly string[] SpeedKeywords = new string[]
         {
             "movespeed", "runspeed", "walkspeed", "maxspeed", "speed", "hiz", "harekethizi", "yatayhiz", "velocityx"
@@ -82,7 +86,7 @@ namespace PlaytesterAI.Core
 
         private static readonly string[] DirectionFieldKeywords = new string[]
         {
-            "currentdirection", "dir", "direction", "movedir", "yon", "hareketyonu", "facingright", "isright", "goingright"
+            "currentdirection", "dir", "direction", "movedir", "movedirection", "yon", "hareketyonu", "facingright", "isright", "goingright"
         };
 
         /// <summary>
@@ -135,8 +139,9 @@ namespace PlaytesterAI.Core
                 Type t = mb.GetType();
                 string ns = t.Namespace ?? "";
 
-                // Kendi PlaytesterAI scriptlerimizi atla, sadece oyunun kendi scriptlerini incele
-                if (ns.StartsWith("PlaytesterAI"))
+                // Kendi PlaytesterAI script'lerimizi ve Unity paket bileşenlerini (ML-Agents BehaviorParameters,
+                // DecisionRequester vb.) atla; yalnızca oyunun kendi script'lerini incele / devre dışı bırak.
+                if (ns.StartsWith("PlaytesterAI") || ns.StartsWith("Unity"))
                     continue;
 
                 externalMovementScripts.Add(mb);
@@ -170,7 +175,10 @@ namespace PlaytesterAI.Core
                     if (codeLower.Contains("\"horizontal\"") ||
                         codeLower.Contains("keycode.a") || codeLower.Contains("keycode.d") ||
                         codeLower.Contains("keycode.leftarrow") || codeLower.Contains("keycode.rightarrow") ||
-                        codeLower.Contains("moveinput.x") || codeLower.Contains("input.getaxis"))
+                        codeLower.Contains("moveinput.x") || codeLower.Contains("input.getaxis") ||
+                        codeLower.Contains(".akey") || codeLower.Contains(".dkey") ||
+                        codeLower.Contains(".leftarrowkey") || codeLower.Contains(".rightarrowkey") ||
+                        codeLower.Contains("readvalue<vector2>"))
                     {
                         sourceHasHorizontalInput = true;
                     }
@@ -201,6 +209,14 @@ namespace PlaytesterAI.Core
 #endif
             }
 
+            // Zıplama değerini, yerçekimi çarpanı (ScriptableObject içinde bile olsa) bulunduktan SONRA hıza çevir.
+            if (foundJump)
+            {
+                float effG = targetConfig.baseGravity * extractedGravityScale;
+                extractedJumpVelocity = ConvertJumpValueToVelocity(_rawJumpValue, _rawJumpFieldLower, effG);
+                detectedJumpFieldName = $"{_rawJumpFieldPath} = {_rawJumpValue:F2} (→ v0y={extractedJumpVelocity:F2})";
+            }
+
             detectedScriptName = discoveredScriptNames.Count > 0 ? string.Join(", ", discoveredScriptNames) : "Yok";
 
             // Mekaniğe karar ver:
@@ -222,10 +238,8 @@ namespace PlaytesterAI.Core
             targetConfig.coyoteTime = extractedCoyoteTime;
             targetConfig.jumpCutMultiplier = extractedJumpCutMultiplier;
 
-            if (playerRigidbody != null)
-            {
-                playerRigidbody.gravityScale = extractedGravityScale;
-            }
+            // Not: Rigidbody2D.gravityScale burada DEĞİŞTİRİLMEZ (sahne verisini bozmamak için);
+            // otonom mod başlarken PlatformerController2D.ApplyPhysicsParameters() uygular.
 
             Debug.Log($"[UniversalPlayerAdapter] Mevcut Player ('{gameObject.name}') derinlemesine analiz edildi!\n" +
                       $"• Tespit Edilen Mekanik: {mechanicAnalysisSummary}\n" +
@@ -257,7 +271,7 @@ namespace PlaytesterAI.Core
             foreach (FieldInfo fi in fields)
             {
                 string lowerName = fi.Name.ToLowerInvariant();
-                if (MatchesKeyword(lowerName, DirectionFieldKeywords))
+                if (MatchesDirectionField(fi.Name))
                 {
                     hasDirectionField = true;
                 }
@@ -287,9 +301,9 @@ namespace PlaytesterAI.Core
                     }
                     else if (!foundJump && MatchesKeyword(lowerName, JumpKeywords) && val >= 1.0f && val <= 2000f)
                     {
-                        float effG = baseGravity * extractedGravityScale;
-                        extractedJumpVelocity = ConvertJumpValueToVelocity(val, lowerName, effG);
-                        detectedJumpFieldName = $"{ownerPath}.{fi.Name} = {val:F2} (-> v0y={extractedJumpVelocity:F2})";
+                        _rawJumpValue = val;
+                        _rawJumpFieldLower = lowerName;
+                        _rawJumpFieldPath = $"{ownerPath}.{fi.Name}";
                         foundJump = true;
                     }
                     else if (!foundCoyote && MatchesKeyword(lowerName, CoyoteKeywords) && val >= 0.01f && val <= 1.0f)
@@ -354,7 +368,7 @@ namespace PlaytesterAI.Core
                 foreach (FieldInfo fi in fields)
                 {
                     string lower = fi.Name.ToLowerInvariant();
-                    if (MatchesKeyword(lower, DirectionFieldKeywords))
+                    if (MatchesDirectionField(fi.Name))
                     {
                         if (fi.FieldType == typeof(float)) fi.SetValue(mb, 1.0f);
                         else if (fi.FieldType == typeof(int)) fi.SetValue(mb, 1);
@@ -398,6 +412,17 @@ namespace PlaytesterAI.Core
                     }
                 }
             }
+        }
+
+        /// <summary>Yön alanı eşleşmesi kelime parçalarıyla yapılır ("redirectCount" bir yön alanı değildir).</summary>
+        private static bool MatchesDirectionField(string fieldName)
+        {
+            string clean = fieldName.StartsWith("m_") ? fieldName.Substring(2) : fieldName.TrimStart('_');
+            var tokens = PlaytesterAI.Environment.UniversalSceneScanner.Tokenize(clean);
+            foreach (string t in tokens)
+                foreach (string kw in DirectionFieldKeywords)
+                    if (t == kw) return true;
+            return false;
         }
 
         private static bool MatchesKeyword(string fieldNameLower, string[] keywords)

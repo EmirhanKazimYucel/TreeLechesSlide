@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using PlaytesterAI.Core;
 
 namespace TresLecheRunner.Core
 {
@@ -63,20 +62,15 @@ namespace TresLecheRunner.Core
             IsGamePlaying = true;
         }
 
-        private bool IsAutonomousPlaytesterRunning()
-        {
-#if UNITY_2023_1_OR_NEWER
-            PlatformerController2D ctrl = FindFirstObjectByType<PlatformerController2D>();
-#else
-            PlatformerController2D ctrl = FindObjectOfType<PlatformerController2D>();
-#endif
-            return ctrl != null && ctrl.isAutonomousMode;
-        }
+        /// <summary>
+        /// Harici araçlar (ör. AI Playtester) bölümü kendi yönettiğinde true yapılır; bu durumda GameManager sahneyi
+        /// yeniden yüklemez. Oyun kodu araca bağımlı değildir (eski sürümdeki PlaytesterAI referansı kaldırıldı).
+        /// </summary>
+        public static bool ExternalControlActive { get; set; }
 
         public void GameOver()
         {
-            // Otonom AI Playtester çalışıyorken sahneyi LoadScene ile sıfırlama (Ajan kendi epizotunu sıfırlar!)
-            if (IsAutonomousPlaytesterRunning())
+            if (ExternalControlActive)
                 return;
 
             IsGamePlaying = false;
@@ -86,8 +80,7 @@ namespace TresLecheRunner.Core
 
         public void LevelComplete()
         {
-            // Otonom AI Playtester çalışıyorken sahneyi LoadScene ile sıfırlama (Ajan kendi epizotunu sıfırlar!)
-            if (IsAutonomousPlaytesterRunning())
+            if (ExternalControlActive)
                 return;
 
             IsGamePlaying = false;

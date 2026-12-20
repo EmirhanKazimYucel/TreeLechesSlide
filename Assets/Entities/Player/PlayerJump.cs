@@ -67,7 +67,6 @@ namespace TresLecheRunner.Player
                 coyoteTimeCounter = 0f; // Tüketildi (çift zıplamayı önler)
                 rb.linearVelocity = new Vector2(rb.linearVelocity.x, 0f);
                 rb.AddForce(Vector2.up * playerData.jumpForce, ForceMode2D.Impulse);
-                Debug.Log($"Jump executed! (Coyote Time Used)");
             }
         }
 
@@ -79,7 +78,6 @@ namespace TresLecheRunner.Player
             if (rb.linearVelocity.y > 0)
             {
                 rb.linearVelocity = new Vector2(rb.linearVelocity.x, rb.linearVelocity.y * playerData.jumpCutMultiplier);
-                Debug.Log("Jump cut early.");
             }
         }
     }
